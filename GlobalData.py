@@ -3,12 +3,12 @@ def GlobalData():
 
     No_days = 1
     No_slot = 4
-    PmaxGrid = 2500
+    PmaxGrid = 2000
     MaxCh = 500
     MaxDch = 500
     MaxSoC = 1000
     ETA_BESS = 0.95
-    BESS_INITIAL_SOE = 300.0 
+    BESS_INITIAL_SOE = 100.0 
     MaxChTruck = 300
     TruckCap = 600
     PmaxCharger = 150

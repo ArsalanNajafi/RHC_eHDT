@@ -3,6 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from GlobalData import GlobalData
 from Truck_Grid_model import Truck_Grid_model
+from CheckUpdates import CheckUpdates
 
 [No_days, No_slot, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger] = GlobalData()
 
@@ -35,18 +36,8 @@ SIM_STEPS = range(0, T_TOTAL, 1)
 
 print("Running 24-Hour Rolling Horizon Simulation...")
 for k in SIM_STEPS:
-
-# sample update
-    if k == 10:
-        print("\n*** UPDATE RECEIVED: Truck 2 is delayed! New arrival: step 14 ***")
-        trucks_actual[2]['arr'] = 45  
-        trucks_actual[2]['dep'] = 96  
-
-    #    # Because it arrives later, it might need a higher initial SoC when it gets here
-    #    trucks_actual[2]['init_soc'] = 0.40
-
-
-
+    # we check if any input is updated
+    [grid_prices_24h, trucks_actual] = CheckUpdates(grid_prices_24h, trucks_actual, k)
 
     if k % 10 == 0: print(f"  Solving step k={k}/96...")
     

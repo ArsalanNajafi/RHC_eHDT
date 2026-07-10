@@ -19,7 +19,7 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
     model.p_grid2Truck = pyo.Var(model.T, within=(0, PmaxGrid))
     model.chBESS = pyo.Var(model.T, within = (0, MaxCh))
     model.DchBESS = pyo.Var(model.T, within = (0, MaxDch))
-    model.SOCBess = pyo.Var(model.T, within = (0.1*MaxSoC, MaxSoC))
+    model.SOCBess = pyo.Var(model.T, within = (0.09*MaxSoC, 0.99*MaxSoC))
     model.IBess = pyo.Var(model.T, within = pyo.Binary)
 
 
@@ -80,10 +80,20 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
 ##### Physics
 
+    def Grid_balance(model, t):
+        # Now safely includes departed trucks in the past steps!
+        return model.p_grid[t] == model.p_grid2Truck[t] + model.chBESS[t]
+    model.ConGrid_balance = pyo.Constraint(model.T, rule=Grid_balance)
+
+
+
     def Power_balance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return model.p_grid[t] + model.DchBESS[t] == sum(model.chTruck[i, t] for i in model.I) + model.chBESS[t]
+        return model.p_grid2Truck[t] + model.DchBESS[t] == sum(model.chTruck[i, t] for i in model.I) 
     model.ConPower_balance = pyo.Constraint(model.T, rule=Power_balance)
+
+
+
 
 
     def BESSch_Dch_exclusion1(model, t):
@@ -143,16 +153,16 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
 
     def MaxTruckSOC(model, i,t):
-        return model.SOCTruck[i, t] <= AllTrucks[i]['cap']*AllTrucks[i]['req_soc']
+        return model.SOCTruck[i, t] <= AllTrucks[i]['cap']
     model.ConMaxTruckSOC = pyo.Constraint(model.I, model.T, rule = MaxTruckSOC)
 
 
  ################# --- OBJECTIVE ---
     def obj_fun(model):
-        grid_cost = sum((prices[t] / 1000.0) * model.p_grid[t] * (1/No_slot) for t in range(k, No_days*No_slot))
-        bess_wear_cost = 0.002 * sum((model.chBESS[t] + model.DchBESS[t]) * (1/No_slot) for t in range(k, No_days*No_slot))
+        grid_cost = sum((prices[t] / 1000.0) * model.p_grid[t] * (1/No_slot) for t in range(k, 24*No_days*No_slot))
+        bess_wear_cost = 0.02 * sum((model.chBESS[t] + model.DchBESS[t]) * (1/No_slot) for t in range(k, 24*No_days*No_slot))
         penalty = 5000.0 * sum(model.slack[i] for i in active_trucks.keys())
-        return grid_cost + bess_wear_cost + penalty
+        return grid_cost + 0*bess_wear_cost + 1*penalty
     model.obj = pyo.Objective(rule=obj_fun)
 
 
