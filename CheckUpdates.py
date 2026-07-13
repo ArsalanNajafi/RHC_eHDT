@@ -1,4 +1,4 @@
-def CheckUpdates(prices, trucks_actual, k):
+def CheckUpdates(prices, trucks_actual, PmaxGrid, k):
     # sample update
     if k == 10:
        print("\n*** UPDATE RECEIVED: Truck 2 is delayed! New arrival: step 14 ***")
@@ -8,4 +8,5 @@ def CheckUpdates(prices, trucks_actual, k):
     #    # Because it arrives later, it might need a higher initial SoC when it gets here
     #    trucks_actual[2]['init_soc'] = 0.40
     prices = prices
-    return prices, trucks_actual
+    PmaxGrid = PmaxGrid
+    return prices, trucks_actual, PmaxGrid

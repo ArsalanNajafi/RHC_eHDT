@@ -5,11 +5,11 @@ from GlobalData import GlobalData
 from Truck_Grid_model import Truck_Grid_model
 from CheckUpdates import CheckUpdates
 
-[No_days, No_slot, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger] = GlobalData()
+[No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger] = GlobalData()
 
 T_TOTAL = 24*No_days*No_slot
 
-
+print('MaxGrid limit (first 5 steps):', PmaxGrid[0][:5])
 np.random.seed(42)
 base_prices = np.array([10]*24 + [50]*12 + [20]*32 + [60]*12 + [10]*16)
 grid_prices_24h = base_prices + np.random.uniform(0, 5, 96)
@@ -28,8 +28,9 @@ history = {
     'chBESS': {t: 0.0 for t in range(T_TOTAL)},
     'DchBESS': {t: 0.0 for t in range(T_TOTAL)},
     'SOCBess': {t: BESS_INITIAL_SOE for t in range(T_TOTAL)},
-    'chTruck': {},
-    'SOCTruck': {}
+    'chTruck': {},  # Will store tuples like (i, j, t)
+    'SOCTruck': {},  # Will store tuples like (i, t)
+    'y_assign': {}
 }
 
 SIM_STEPS = range(0, T_TOTAL, 1) 
@@ -37,81 +38,140 @@ SIM_STEPS = range(0, T_TOTAL, 1)
 print("Running 24-Hour Rolling Horizon Simulation...")
 for k in SIM_STEPS:
     # we check if any input is updated
-    [grid_prices_24h, trucks_actual] = CheckUpdates(grid_prices_24h, trucks_actual, k)
+    [grid_prices_24h, trucks_actual, PmaxGrid] = CheckUpdates(grid_prices_24h, trucks_actual, PmaxGrid, k)
 
-    if k % 10 == 0: print(f"  Solving step k={k}/96...")
+    if k % 10 == 0: print(f"  Solving step k={k}/{T_TOTAL}...")
     
     active_trucks = {tid: data for tid, data in trucks_actual.items() if data['dep'] > k}
     
-    # Notice we now pass trucks_actual as 'all_trucks', AND active_trucks separately
     model = Truck_Grid_model(trucks_actual, history, active_trucks, grid_prices_24h,  k)
     solver = pyo.SolverFactory('gurobi') 
     results = solver.solve(model, tee=False)
     
-    # FIX 4: Changed 'break' to 'continue'. If one step fails, skip it, don't destroy the whole day!
     if results.solver.termination_condition != pyo.TerminationCondition.optimal:
         print(f"*** SOLVER WARNING AT k={k}: {results.solver.termination_condition} ***")
         continue
         
-    # Save states
+    # Save BESS & Grid states
     history['p_grid'][k] = pyo.value(model.p_grid[k])
     history['chBESS'][k] = pyo.value(model.chBESS[k])
     history['DchBESS'][k] = pyo.value(model.DchBESS[k])
     history['SOCBess'][k] = pyo.value(model.SOCBess[k])
     
-    # Only save truck states for trucks that are actually plugged in right now
+    # FIX 1: Save Truck states (Iterate over all chargers j for the new chTruck[i,j,t] variable)
+        # Save Truck states
     for i, info in active_trucks.items():
         if info['arr'] <= k < info['dep']:
-            history['chTruck'][(i, k)] = pyo.value(model.chTruck[i, k])
-            history['SOCTruck'][(i, k)] = pyo.value(model.SOCTruck[i, k])
+            for j in model.J:
+                history['chTruck'][(i, j, k)] = pyo.value(model.chTruck[i, j, k])
+                history['y_assign'][(i, j, k)] = pyo.value(model.y_assign[i, j, k]) # <--- ADD THIS
+            history['SOCTruck'][(i, k)] = pyo.value(model.SOCTruck[i, k])        
 
 print("Simulation Complete. Generating Figures...")
 
 # ==========================================
 # 4. PLOTTING THE RESULTS
 # ==========================================
+import matplotlib.patches as mpatches # Needed for custom Gantt chart legend
+
 DT = 1/No_slot
 time_hours = np.array([i * DT for i in range(T_TOTAL)])
 
-fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
+# Changed to a 2x2 grid for better layout
+fig, axes = plt.subplots(2, 2, figsize=(16, 10))
+ax1 = axes[0, 0]  # Power
+ax4 = axes[0, 1]  # NEW: Gantt Chart
+ax2 = axes[1, 0]  # BESS
+ax3 = axes[1, 1]  # Truck SoC
 
+# --- Plot 1: Power (Top Left) ---
 ax1.step(time_hours, [history['p_grid'][t] for t in range(T_TOTAL)], where='post', label='Grid Import', color='blue', linewidth=2)
 ax1.step(time_hours, [history['chBESS'][t] for t in range(T_TOTAL)], where='post', label='BESS Charge', color='green', linestyle='--')
 ax1.step(time_hours, [-history['DchBESS'][t] for t in range(T_TOTAL)], where='post', label='BESS Discharge', color='red', linestyle='--')
+ax1.fill_between(time_hours, PmaxGrid[0], color='blue', alpha=0.05, label='Grid Limit')
 ax1.set_ylabel('Power (kW)', fontsize=12)
-ax1.set_title('24-Hour Rolling Horizon: Grid & BESS Scheduling vs Market Price', fontsize=14, fontweight='bold')
+ax1.set_title('Grid & BESS Power', fontsize=12, fontweight='bold')
 ax1.grid(True, alpha=0.3)
-ax1.legend(loc='upper left')
+ax1.legend(loc='upper left', fontsize=8)
 
-ax1_twin = ax1.twinx()
-ax1_twin.plot(time_hours, grid_prices_24h, color='grey', alpha=0.6, label='Grid Price ($/MWh)', drawstyle='steps-post')
-ax1_twin.set_ylabel('Price ($/MWh)', color='grey', fontsize=12)
-ax1_twin.tick_params(axis='y', labelcolor='grey')
-ax1_twin.legend(loc='upper right')
+# --- Plot 4: CHARGER ASSIGNMENT GANTT CHART (Top Right) ---
+truck_colors = {1: 'tab:blue', 2: 'tab:orange', 3: 'tab:green', 4: 'tab:red', 5: 'tab:purple'}
 
+for j in range(1, No_Charger + 1):
+    current_truck = None
+    start_time = None
+    
+    for t in range(T_TOTAL):
+        truck_on_charger = None
+        
+        # Find which truck is on charger j at time t
+        for i in trucks_actual.keys():
+            if history['y_assign'].get((i, j, t), 0) > 0.5:
+                truck_on_charger = i
+                break
+                
+        # If the truck assignment changes, draw the previous block
+        if truck_on_charger != current_truck:
+            if current_truck is not None:
+                end_time = t * DT
+                duration = end_time - start_time
+                ax4.broken_barh([(start_time, duration)], (j - 0.4, 0.8), 
+                                facecolors=truck_colors[current_truck], edgecolor='black', linewidth=0.5)
+                # Add Truck ID text inside the block if it's long enough
+                if duration > 1.0: 
+                    ax4.text(start_time + duration/2, j, f'Truck {current_truck}', 
+                             ha='center', va='center', color='white', fontweight='bold', fontsize=8)
+                             
+            # Start tracking the new truck
+            current_truck = truck_on_charger
+            start_time = t * DT
+            
+    # Draw the final block if the charger was occupied at the very last step
+    if current_truck is not None:
+        end_time = T_TOTAL * DT
+        duration = end_time - start_time
+        ax4.broken_barh([(start_time, duration)], (j - 0.4, 0.8), 
+                        facecolors=truck_colors[current_truck], edgecolor='black', linewidth=0.5)
+        if duration > 1.0: 
+            ax4.text(start_time + duration/2, j, f'Truck {current_truck}', 
+                     ha='center', va='center', color='white', fontweight='bold', fontsize=8)
+
+ax4.set_yticks(range(1, No_Charger + 1))
+# Label chargers with their heterogeneous max powers
+ax4.set_yticklabels([f'Charger {j} ({PmaxCharger[j]}kW)' for j in range(1, No_Charger + 1)])
+ax4.set_ylabel('Chargers', fontsize=12)
+ax4.set_title('Truck-to-Charger Assignment', fontsize=12, fontweight='bold')
+ax4.grid(True, axis='x', alpha=0.3)
+
+# Create custom legend for the Gantt chart
+legend_patches = [mpatches.Patch(color=truck_colors[i], label=f'Truck {i}') for i in trucks_actual.keys()]
+ax4.legend(handles=legend_patches, loc='upper right', fontsize=8)
+
+
+# --- Plot 2: BESS (Bottom Left) ---
 ax2.fill_between(time_hours, [history['SOCBess'][t] for t in range(T_TOTAL)], color='purple', alpha=0.2)
 ax2.step(time_hours, [history['SOCBess'][t] for t in range(T_TOTAL)], where='post', color='purple', linewidth=2, label='BESS SoE')
-# FIX: Changed SOCBess_MAX to MaxSoC
 ax2.axhline(y=MaxSoC, color='purple', linestyle=':', alpha=0.5, label='Max Capacity')
 ax2.axhline(y=0.1*MaxSoC, color='purple', linestyle=':', alpha=0.5, label='Min Capacity')
 ax2.set_ylabel('Energy (kWh)', fontsize=12)
+ax2.set_xlabel('Time (Hours)', fontsize=12)
 ax2.set_ylim(0, MaxSoC * 1.1)
 ax2.grid(True, alpha=0.3)
-ax2.legend(loc='upper right')
+ax2.legend(loc='upper right', fontsize=8)
 
-colors = ['black', 'orange', 'cyan', 'magenta', 'brown']
+# --- Plot 3: Trucks (Bottom Right) ---
+colors_truck_plot = ['black', 'orange', 'cyan', 'magenta', 'brown']
 for idx, (tid, info) in enumerate(trucks_actual.items()):
     soc_profile = [history['SOCTruck'].get((tid, t), np.nan) for t in range(info['arr'], info['dep'])]
     time_profile = [t * DT for t in range(info['arr'], info['dep'])]
-    ax3.plot(time_profile, soc_profile, color=colors[idx], linewidth=2, label=f'Truck {tid}')
-    # FIX: Multiply req_soc by TruckCap so the dashed target line aligns with kWh
-    ax3.axhline(y=info['req_soc'] * TruckCap, color=colors[idx], linestyle='--', alpha=0.5)
+    ax3.plot(time_profile, soc_profile, color=colors_truck_plot[idx], linewidth=2, label=f'Truck {tid}')
+    ax3.axhline(y=info['req_soc'] * info['cap'], color=colors_truck_plot[idx], linestyle='--', alpha=0.5)
 
 ax3.set_ylabel('Truck Energy (kWh)', fontsize=12)
 ax3.set_xlabel('Time (Hours)', fontsize=12)
-ax3.set_ylim(0, TruckCap * 1.1) # Scales Y-axis to 0-660 kWh
+ax3.set_ylim(0, TruckCap * 1.1)
 ax3.grid(True, alpha=0.3)
-ax3.legend(loc='upper right', ncol=2)
+ax3.legend(loc='upper right', ncol=2, fontsize=8)
 
 plt.tight_layout()
 plt.show()
