@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from GlobalData import GlobalData
 from Truck_Grid_model import Truck_Grid_model
 from CheckUpdates import CheckUpdates
+from TruckData import TruckData
 
 [No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger] = GlobalData()
 
@@ -14,14 +15,7 @@ np.random.seed(42)
 base_prices = np.array([10]*24 + [50]*12 + [20]*32 + [60]*12 + [10]*16)
 grid_prices_24h = base_prices + np.random.uniform(0, 5, 96)
 
-trucks_actual = {
-    1: {'cap': 500, 'req_soc': 0.90, 'arr': 0,  'dep': 16, 'init_soc': 0.40},
-    2: {'cap': 600, 'req_soc': 0.80, 'arr': 20, 'dep': 34, 'init_soc': 0.30},
-    3: {'cap': 550, 'req_soc': 1.00, 'arr': 40, 'dep': 56, 'init_soc': 0.20},
-    4: {'cap': 500, 'req_soc': 0.90, 'arr': 60, 'dep': 80, 'init_soc': 0.25},
-    5: {'cap': 600, 'req_soc': 0.85, 'arr': 70, 'dep': 96, 'init_soc': 0.25}
-}
-
+trucks_actual = TruckData()
 
 history = {
     'p_grid': {t: 0.0 for t in range(T_TOTAL)},
@@ -72,7 +66,8 @@ print("Simulation Complete. Generating Figures...")
 # ==========================================
 # 4. PLOTTING THE RESULTS
 # ==========================================
-import matplotlib.patches as mpatches # Needed for custom Gantt chart legend
+import matplotlib.patches as mpatches
+import matplotlib.cm as cm
 
 DT = 1/No_slot
 time_hours = np.array([i * DT for i in range(T_TOTAL)])
@@ -80,9 +75,14 @@ time_hours = np.array([i * DT for i in range(T_TOTAL)])
 # Changed to a 2x2 grid for better layout
 fig, axes = plt.subplots(2, 2, figsize=(16, 10))
 ax1 = axes[0, 0]  # Power
-ax4 = axes[0, 1]  # NEW: Gantt Chart
+ax4 = axes[0, 1]  # Gantt Chart
 ax2 = axes[1, 0]  # BESS
 ax3 = axes[1, 1]  # Truck SoC
+
+# --- DYNAMIC COLOR GENERATION ---
+num_trucks = len(trucks_actual)
+cmap = plt.get_cmap('tab20', num_trucks if num_trucks > 0 else 1)
+truck_colors = {tid: cmap(i) for i, tid in enumerate(trucks_actual.keys())}
 
 # --- Plot 1: Power (Top Left) ---
 ax1.step(time_hours, [history['p_grid'][t] for t in range(T_TOTAL)], where='post', label='Grid Import', color='blue', linewidth=2)
@@ -95,8 +95,6 @@ ax1.grid(True, alpha=0.3)
 ax1.legend(loc='upper left', fontsize=8)
 
 # --- Plot 4: CHARGER ASSIGNMENT GANTT CHART (Top Right) ---
-truck_colors = {1: 'tab:blue', 2: 'tab:orange', 3: 'tab:green', 4: 'tab:red', 5: 'tab:purple'}
-
 for j in range(1, No_Charger + 1):
     current_truck = None
     start_time = None
@@ -118,9 +116,9 @@ for j in range(1, No_Charger + 1):
                 ax4.broken_barh([(start_time, duration)], (j - 0.4, 0.8), 
                                 facecolors=truck_colors[current_truck], edgecolor='black', linewidth=0.5)
                 # Add Truck ID text inside the block if it's long enough
-                if duration > 1.0: 
-                    ax4.text(start_time + duration/2, j, f'Truck {current_truck}', 
-                             ha='center', va='center', color='white', fontweight='bold', fontsize=8)
+                if duration > 0.5: 
+                    ax4.text(start_time + duration/2, j, f'T{current_truck}', 
+                             ha='center', va='center', color='white', fontweight='bold', fontsize=7)
                              
             # Start tracking the new truck
             current_truck = truck_on_charger
@@ -132,20 +130,20 @@ for j in range(1, No_Charger + 1):
         duration = end_time - start_time
         ax4.broken_barh([(start_time, duration)], (j - 0.4, 0.8), 
                         facecolors=truck_colors[current_truck], edgecolor='black', linewidth=0.5)
-        if duration > 1.0: 
-            ax4.text(start_time + duration/2, j, f'Truck {current_truck}', 
-                     ha='center', va='center', color='white', fontweight='bold', fontsize=8)
+        if duration > 0.5: 
+            ax4.text(start_time + duration/2, j, f'T{current_truck}', 
+                     ha='center', va='center', color='white', fontweight='bold', fontsize=7)
 
 ax4.set_yticks(range(1, No_Charger + 1))
 # Label chargers with their heterogeneous max powers
-ax4.set_yticklabels([f'Charger {j} ({PmaxCharger[j]}kW)' for j in range(1, No_Charger + 1)])
+ax4.set_yticklabels([f'Ch {j} ({PmaxCharger[j]}kW)' for j in range(1, No_Charger + 1)])
 ax4.set_ylabel('Chargers', fontsize=12)
 ax4.set_title('Truck-to-Charger Assignment', fontsize=12, fontweight='bold')
 ax4.grid(True, axis='x', alpha=0.3)
 
-# Create custom legend for the Gantt chart
+# Create custom legend for the Gantt chart (placed outside top right)
 legend_patches = [mpatches.Patch(color=truck_colors[i], label=f'Truck {i}') for i in trucks_actual.keys()]
-ax4.legend(handles=legend_patches, loc='upper right', fontsize=8)
+ax4.legend(handles=legend_patches, loc='upper center', bbox_to_anchor=(0.5, 1.15), ncol=10, fontsize=7)
 
 
 # --- Plot 2: BESS (Bottom Left) ---
@@ -160,18 +158,25 @@ ax2.grid(True, alpha=0.3)
 ax2.legend(loc='upper right', fontsize=8)
 
 # --- Plot 3: Trucks (Bottom Right) ---
-colors_truck_plot = ['black', 'orange', 'cyan', 'magenta', 'brown']
+# Find the maximum capacity dynamically to set the Y-limit
+max_truck_cap = max(t['cap'] for t in trucks_actual.values()) if trucks_actual else 600
+
 for idx, (tid, info) in enumerate(trucks_actual.items()):
     soc_profile = [history['SOCTruck'].get((tid, t), np.nan) for t in range(info['arr'], info['dep'])]
     time_profile = [t * DT for t in range(info['arr'], info['dep'])]
-    ax3.plot(time_profile, soc_profile, color=colors_truck_plot[idx], linewidth=2, label=f'Truck {tid}')
-    ax3.axhline(y=info['req_soc'] * info['cap'], color=colors_truck_plot[idx], linestyle='--', alpha=0.5)
+    
+    # Use dynamically generated colors
+    ax3.plot(time_profile, soc_profile, color=truck_colors[tid], linewidth=2, label=f'Truck {tid}')
+    ax3.axhline(y=info['req_soc'] * info['cap'], color=truck_colors[tid], linestyle='--', alpha=0.5)
 
 ax3.set_ylabel('Truck Energy (kWh)', fontsize=12)
 ax3.set_xlabel('Time (Hours)', fontsize=12)
-ax3.set_ylim(0, TruckCap * 1.1)
+ax3.set_ylim(0, max_truck_cap * 1.1)  # Dynamically scale Y-axis
 ax3.grid(True, alpha=0.3)
-ax3.legend(loc='upper right', ncol=2, fontsize=8)
 
-plt.tight_layout()
+# Place legend outside to prevent covering the lines
+ax3.legend(loc='upper center', bbox_to_anchor=(0.5, 1.15), ncol=10, fontsize=7)
+
+# Adjust layout to make room for the legends placed above the plots
+plt.tight_layout(rect=[0, 0, 1, 0.93])
 plt.show()
