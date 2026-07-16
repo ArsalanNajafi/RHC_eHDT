@@ -16,7 +16,7 @@ def GlobalData():
                    17:150, 18:150, 19:150, 20:150, 21:150, 22:150}  
     No_Charger = len(PmaxCharger)
     
+    PVgen = {i:0 for i in range(0,No_days*No_slot*24)}
 
 
-
-    return No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger
+    return No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger, PVgen

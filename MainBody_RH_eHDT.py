@@ -6,7 +6,7 @@ from Truck_Grid_model import Truck_Grid_model
 from CheckUpdates import CheckUpdates
 from TruckData import TruckData
 
-[No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger] = GlobalData()
+[No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger, PVgen] = GlobalData()
 
 T_TOTAL = 24*No_days*No_slot
 
@@ -32,7 +32,7 @@ SIM_STEPS = range(0, T_TOTAL, 1)
 print("Running 24-Hour Rolling Horizon Simulation...")
 for k in SIM_STEPS:
     # we check if any input is updated
-    [grid_prices_24h, trucks_actual, PmaxGrid] = CheckUpdates(grid_prices_24h, trucks_actual, PmaxGrid, k)
+    [grid_prices_24h, trucks_actual, PmaxGrid] = CheckUpdates(grid_prices_24h, trucks_actual, PmaxGrid, PVgen, k)
 
     if k % 10 == 0: print(f"  Solving step k={k}/{T_TOTAL}...")
     

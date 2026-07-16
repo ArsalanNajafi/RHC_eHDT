@@ -39,9 +39,8 @@ def TruckData():
     22:{'cap':500, 'req_soc':0.95, 'arr':50, 'dep':82, 'init_soc':0.25},
     23:{'cap':600, 'req_soc':0.90, 'arr':58, 'dep':90, 'init_soc':0.35},
     24:{'cap':550, 'req_soc':0.85, 'arr':66, 'dep':96, 'init_soc':0.30},
-    25:{'cap':500, 'req_soc':1.00, 'arr':70, 'dep':96, 'init_soc':0.25}
-    }
-    '''
+    25:{'cap':500, 'req_soc':1.00, 'arr':70, 'dep':96, 'init_soc':0.25},
+    
     26:{'cap':600, 'req_soc':0.90, 'arr':0,  'dep':20, 'init_soc':0.35},
     27:{'cap':550, 'req_soc':0.80, 'arr':14, 'dep':38, 'init_soc':0.30},
     28:{'cap':500, 'req_soc':0.90, 'arr':22, 'dep':46, 'init_soc':0.25},
@@ -52,7 +51,9 @@ def TruckData():
     32:{'cap':600, 'req_soc':1.00, 'arr':54, 'dep':78, 'init_soc':0.30},
     33:{'cap':550, 'req_soc':0.90, 'arr':62, 'dep':86, 'init_soc':0.35},
     34:{'cap':500, 'req_soc':0.80, 'arr':70, 'dep':94, 'init_soc':0.25},
-    35:{'cap':600, 'req_soc':0.90, 'arr':74, 'dep':96, 'init_soc':0.30},
+    35:{'cap':600, 'req_soc':0.90, 'arr':74, 'dep':96, 'init_soc':0.30}
+    }
+    '''
 
     36:{'cap':550, 'req_soc':0.95, 'arr':2,  'dep':26, 'init_soc':0.35},
     37:{'cap':500, 'req_soc':0.90, 'arr':18, 'dep':42, 'init_soc':0.25},
@@ -71,6 +72,6 @@ def TruckData():
     48:{'cap':550, 'req_soc':0.85, 'arr':44, 'dep':72, 'init_soc':0.35},
     49:{'cap':500, 'req_soc':0.90, 'arr':60, 'dep':88, 'init_soc':0.30},
     50:{'cap':600, 'req_soc':0.95, 'arr':76, 'dep':96, 'init_soc':0.25}
+    }
     '''
-    
     return trucks_actual

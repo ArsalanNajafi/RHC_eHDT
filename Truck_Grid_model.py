@@ -2,7 +2,7 @@ import pyomo.environ as pyo
 
 def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
     from GlobalData import GlobalData
-    [No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger] = GlobalData()
+    [No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger, PVgen] = GlobalData()
     model = pyo.ConcreteModel()
  
  
@@ -15,7 +15,7 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
     model.I = pyo.Set(initialize = AllTrucks.keys())
 
     model.p_grid = pyo.Var(model.T, within=pyo.NonNegativeReals)
-    model.p_grid2Bess = pyo.Var(model.T, within=pyo.NonNegativeReals)
+    model.p_grid2BESS = pyo.Var(model.T, within=pyo.NonNegativeReals)
     model.p_grid2Truck = pyo.Var(model.T, within=pyo.NonNegativeReals)
     model.chBESS = pyo.Var(model.T, within = (0, MaxCh))
     model.DchBESS = pyo.Var(model.T, within = (0, MaxDch))
@@ -28,6 +28,10 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
     model.SOCTruck = pyo.Var(model.I, model.T, within = (0*TruckCap,TruckCap))
     model.y_assign = pyo.Var(model.I, model.J, model.T, within = pyo.Binary)
     model.slack = pyo.Var(model.I, within=pyo.NonNegativeReals)
+
+
+    model.PV2Truck = pyo.Var(model.T, within = pyo.NonNegativeReals)
+    model.PV2BESS = pyo.Var(model.T, within = pyo.NonNegativeReals)
 
     #model.reject_truck = pyo.Var(model.I, within = pyo.Binary)
 
@@ -90,8 +94,9 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
     def Grid_balance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return model.p_grid[t] == model.p_grid2Truck[t] + model.chBESS[t]
+        return model.p_grid[t] == model.p_grid2Truck[t] + model.p_grid2BESS[t]
     model.ConGrid_balance = pyo.Constraint(model.T, rule=Grid_balance)
+
 
 
     def GridMaxLimit(model, t):
@@ -102,11 +107,19 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
     def Power_balance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return model.p_grid2Truck[t] + model.DchBESS[t] == sum(model.chTruck[i, j, t] for j in model.J for i in model.I) 
+        return model.p_grid2Truck[t] + model.DchBESS[t] + model.PV2Truck[t] == sum(model.chTruck[i, j, t] for j in model.J for i in model.I) 
     model.ConPower_balance = pyo.Constraint(model.T, rule=Power_balance)
 
+    def PVbalance(model, t):
+        # Now safely includes departed trucks in the past steps!
+        return PVgen[t] == model.PV2Truck[t] + model.PV2BESS[t] 
+    model.ConPVbalance = pyo.Constraint(model.T, rule=PVbalance)
 
 
+    def BESSchBalance(model, t):
+        # Now safely includes departed trucks in the past steps!
+        return model.chBESS[t] == model.p_grid2BESS[t] + model.PV2BESS[t]
+    model.ConBESSchBalance = pyo.Constraint(model.T, rule=BESSchBalance)
 
 
     def BESSch_Dch_exclusion1(model, t):
