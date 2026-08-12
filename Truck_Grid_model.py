@@ -1,8 +1,8 @@
 import pyomo.environ as pyo
 
-def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
+def Truck_Grid_model(AllTrucks, history, active_trucks, prices, PmaxGrid, PVgen, k):
     from GlobalData import GlobalData
-    [No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger, PVgen] = GlobalData()
+    [No_days, No_slot, No_Charger, PmaxGrid0, MaxCh, MaxDch, MaxSoC, ETA_BESS,  BESS_INITIAL_SOE, MaxChTruck, TruckCap,  PmaxCharger, PVgen0] = GlobalData()
     model = pyo.ConcreteModel()
  
  
@@ -31,7 +31,7 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
 
     model.PV2Truck = pyo.Var(model.T, within = pyo.NonNegativeReals)
-    model.PV2BESS = pyo.Var(model.T, within = pyo.NonNegativeReals)
+    model.PV2Bess = pyo.Var(model.T, within = pyo.NonNegativeReals)
 
     #model.reject_truck = pyo.Var(model.I, within = pyo.Binary)
 
@@ -94,7 +94,7 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
     def Grid_balance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return model.p_grid[t] == model.p_grid2Truck[t] + model.p_grid2BESS[t]
+        return model.p_grid[t] + PVgen[t] >= model.p_grid2Truck[t] + model.p_grid2BESS[t]
     model.ConGrid_balance = pyo.Constraint(model.T, rule=Grid_balance)
 
 
@@ -107,18 +107,18 @@ def Truck_Grid_model(AllTrucks, history, active_trucks, prices, k):
 
     def Power_balance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return model.p_grid2Truck[t] + model.DchBESS[t] + model.PV2Truck[t] == sum(model.chTruck[i, j, t] for j in model.J for i in model.I) 
+        return model.p_grid2Truck[t] + model.DchBESS[t] + 0*model.PV2Truck[t] == sum(model.chTruck[i, j, t] for j in model.J for i in model.I) 
     model.ConPower_balance = pyo.Constraint(model.T, rule=Power_balance)
 
     def PVbalance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return PVgen[t] == model.PV2Truck[t] + model.PV2BESS[t] 
-    model.ConPVbalance = pyo.Constraint(model.T, rule=PVbalance)
+        return PVgen[t] >= model.PV2Truck[t] + model.PV2Bess[t] 
+    #model.ConPVbalance = pyo.Constraint(model.T, rule=PVbalance)
 
 
     def BESSchBalance(model, t):
         # Now safely includes departed trucks in the past steps!
-        return model.chBESS[t] == model.p_grid2BESS[t] + model.PV2BESS[t]
+        return model.chBESS[t] == model.p_grid2BESS[t] + 0*model.PV2Bess[t]
     model.ConBESSchBalance = pyo.Constraint(model.T, rule=BESSchBalance)
 
 

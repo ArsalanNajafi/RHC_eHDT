@@ -22,6 +22,7 @@ def TruckData():
     8: {'cap':600, 'req_soc':0.90, 'arr':32, 'dep':68, 'init_soc':0.35},
     9: {'cap':550, 'req_soc':0.80, 'arr':36, 'dep':72, 'init_soc':0.25},
     10:{'cap':500, 'req_soc':0.90, 'arr':40, 'dep':76, 'init_soc':0.30},
+    
 
     11:{'cap':600, 'req_soc':1.00, 'arr':44, 'dep':80, 'init_soc':0.25},
     12:{'cap':550, 'req_soc':0.90, 'arr':48, 'dep':84, 'init_soc':0.35},
@@ -39,7 +40,10 @@ def TruckData():
     22:{'cap':500, 'req_soc':0.95, 'arr':50, 'dep':82, 'init_soc':0.25},
     23:{'cap':600, 'req_soc':0.90, 'arr':58, 'dep':90, 'init_soc':0.35},
     24:{'cap':550, 'req_soc':0.85, 'arr':66, 'dep':96, 'init_soc':0.30},
-    25:{'cap':500, 'req_soc':1.00, 'arr':70, 'dep':96, 'init_soc':0.25},
+    25:{'cap':500, 'req_soc':1.00, 'arr':70, 'dep':96, 'init_soc':0.25}
+    
+    }
+    '''
     
     26:{'cap':600, 'req_soc':0.90, 'arr':0,  'dep':20, 'init_soc':0.35},
     27:{'cap':550, 'req_soc':0.80, 'arr':14, 'dep':38, 'init_soc':0.30},
@@ -51,15 +55,14 @@ def TruckData():
     32:{'cap':600, 'req_soc':1.00, 'arr':54, 'dep':78, 'init_soc':0.30},
     33:{'cap':550, 'req_soc':0.90, 'arr':62, 'dep':86, 'init_soc':0.35},
     34:{'cap':500, 'req_soc':0.80, 'arr':70, 'dep':94, 'init_soc':0.25},
-    35:{'cap':600, 'req_soc':0.90, 'arr':74, 'dep':96, 'init_soc':0.30}
-    }
-    '''
+    35:{'cap':600, 'req_soc':0.90, 'arr':74, 'dep':96, 'init_soc':0.30},
 
     36:{'cap':550, 'req_soc':0.95, 'arr':2,  'dep':26, 'init_soc':0.35},
     37:{'cap':500, 'req_soc':0.90, 'arr':18, 'dep':42, 'init_soc':0.25},
     38:{'cap':600, 'req_soc':0.85, 'arr':36, 'dep':60, 'init_soc':0.30},
     39:{'cap':550, 'req_soc':1.00, 'arr':54, 'dep':78, 'init_soc':0.25},
-    40:{'cap':500, 'req_soc':0.90, 'arr':72, 'dep':96, 'init_soc':0.35},
+    40:{'cap':500, 'req_soc':0.90, 'arr':72, 'dep':96, 'init_soc':0.35}
+    
 
     41:{'cap':600, 'req_soc':0.85, 'arr':8,  'dep':36, 'init_soc':0.30},
     42:{'cap':550, 'req_soc':0.90, 'arr':24, 'dep':52, 'init_soc':0.25},
