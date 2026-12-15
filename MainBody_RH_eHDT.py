@@ -2,6 +2,7 @@ import pyomo.environ as pyo
 import numpy as np
 import matplotlib.pyplot as plt
 from GlobalData import GlobalData
+from D1_FCR_N_Model import D1_FCR_N_Model
 from Truck_Grid_model import Truck_Grid_model
 from CheckUpdates import CheckUpdates
 from TruckData import TruckData
@@ -10,14 +11,14 @@ import matplotlib.patches as mpatches
 
 start = time.perf_counter()
 
-[No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS, BESS_INITIAL_SOE, MaxChTruck, TruckCap, PmaxCharger, PVgen] = GlobalData()
+[No_days, No_slot, No_Charger, PmaxGrid, MaxCh, MaxDch, MaxSoC, ETA_BESS, BESS_INITIAL_SOE, 
+ MaxChTruck, TruckCap, PmaxCharger, PVgen, No_slot_fcr, T_TOTAL_fcr, FCR_prices, IDM_prices,
+ max_fcr_price, price_NU, price_ND, gamma_up, gamma_down] = GlobalData()
 
 T_TOTAL = 24*No_days*No_slot
 
-print('MaxGrid limit (first 5 steps):', PmaxGrid[0][:5])
-np.random.seed(42)
-base_prices = np.array([10]*24 + [50]*12 + [20]*32 + [60]*12 + [10]*16)
-grid_prices_24h = base_prices + np.random.uniform(0, 5, 96)
+
+grid_prices_24h = IDM_prices
 
 trucks_actual = TruckData()
 
@@ -28,7 +29,10 @@ history = {
     'SOCBess': {t: BESS_INITIAL_SOE for t in range(T_TOTAL)},
     'chTruck': {},  
     'SOCTruck': {},  
-    'y_assign': {}
+    'y_assign': {},
+    # FCR-N History
+    'P_N_act': {t_f: 0.0 for t_f in range(T_TOTAL_fcr)},
+    'P_penalty': {t_f: 0.0 for t_f in range(T_TOTAL_fcr)}
 }
 
 # Variables to store the INITIAL plans at k=0 for comparison
@@ -36,19 +40,45 @@ initial_prices = None
 initial_p_grid_plan = {}
 initial_trucks = {}
 
+# ==========================================
+# STAGE 1: D-1 FCR-N MARKET CLEARANCE
+# ==========================================
+print("--- STAGE 1: D-1 FCR-N MARKET CLEARANCE ---")
+d1_model = D1_FCR_N_Model(trucks_actual, grid_prices_24h, PmaxGrid, PVgen, FCR_prices)
+solver = pyo.SolverFactory('gurobi')
+res = solver.solve(d1_model, tee=False)
+if res.solver.termination_condition != pyo.TerminationCondition.optimal:
+    print("*** D-1 SOLVER WARNING ***")
+
+# Extract Cleared Capacity for Day D
+#P_N_bid = {t_f: pyo.value(d1_model.P_N_bid[t_f]) for t_f in range(T_TOTAL_fcr)}
+###print("D-1 FCR-N Capacity Cleared.\n")
+# Extract Cleared Capacity for Day D (Expand hourly bid to 288 steps)
+P_N_bid = {}
+for h in range(24):
+    val = pyo.value(d1_model.P_N_bid_hour[h])
+    for t_f in range(h * 12, (h + 1) * 12):
+        P_N_bid[t_f] = val
+print("D-1 FCR-N Capacity Cleared.\n")
+
+# ==========================================
+# STAGE 2: DAY D ROLLING HORIZON
+# ==========================================
 SIM_STEPS = range(0, T_TOTAL, 1) 
 
+print("--- STAGE 2: DAY D ROLLING HORIZON ---")
 print("Running 24-Hour Rolling Horizon Simulation...")
 for k in SIM_STEPS:
-    # Check for updates (Returns 4 variables)
     [grid_prices_24h, trucks_actual, PmaxGrid, PVgen] = CheckUpdates(grid_prices_24h, trucks_actual, PmaxGrid, PVgen, k)
 
     if k % 10 == 0: print(f"  Solving step k={k}/{T_TOTAL}...")
     
     active_trucks = {tid: data for tid, data in trucks_actual.items() if data['dep'] > k}
     
-    model = Truck_Grid_model(trucks_actual, history, active_trucks, grid_prices_24h, PmaxGrid, PVgen, k)
+    model = Truck_Grid_model(trucks_actual, history, active_trucks, grid_prices_24h, PmaxGrid, PVgen, k, 
+                             P_N_bid, FCR_prices, gamma_up, gamma_down, max_fcr_price, price_NU, price_ND)
     solver = pyo.SolverFactory('gurobi') 
+    solver.options['MIPGap'] = 0.02 
     results = solver.solve(model, tee=False)
     
     if results.solver.termination_condition != pyo.TerminationCondition.optimal:
@@ -76,6 +106,12 @@ for k in SIM_STEPS:
                 history['y_assign'][(i, j, k)] = pyo.value(model.y_assign[i, j, k])
             history['SOCTruck'][(i, k)] = pyo.value(model.SOCTruck[i, k])        
 
+    # Save FCR-N Executed States
+    k_f = k * 3
+    for t_f in range(k_f, min(k_f + 3, T_TOTAL_fcr)):
+        history['P_N_act'][t_f] = pyo.value(model.P_N_act[t_f])
+        history['P_penalty'][t_f] = pyo.value(model.P_penalty[t_f])
+
 print("Simulation Complete. Generating Figures...")
 
 end = time.perf_counter()
@@ -86,6 +122,9 @@ print(f"Execution time: {end - start:.6f} seconds")
 # ==========================================
 DT = 1/No_slot
 time_hours = np.array([i * DT for i in range(T_TOTAL)])
+
+DT_fcr = 1/No_slot_fcr
+time_hours_fcr = np.array([i * DT_fcr for i in range(T_TOTAL_fcr)])
 
 # --- DYNAMIC COLOR GENERATION ---
 num_trucks = len(trucks_actual)
@@ -98,30 +137,27 @@ truck_colors = {tid: cmap(i) for i, tid in enumerate(trucks_actual.keys())}
 # ==========================================
 fig1, (ax_p1, ax_p2) = plt.subplots(2, 1, figsize=(10, 10))
 
-# --- Subplot 1: Electricity Prices ---
 if initial_prices is not None:
     ax_p1.step(time_hours, initial_prices, where='post', label='Initial Price', color='blue', linewidth=2)
 ax_p1.step(time_hours, grid_prices_24h, where='post', label='Updated Price', color='red', linestyle='--', linewidth=2)
 ax_p1.set_ylabel('Price (euro/MWh)', fontsize=16)
 ax_p1.set_xlabel('Time (Hours)', fontsize=16)
-#ax_p1.set_title('Electricity Prices: Initial vs. Updated', fontsize=12, fontweight='bold')
 ax_p1.grid(True, alpha=0.3)
 ax_p1.legend(loc='upper left', fontsize=14)
 ax_p1.tick_params(axis='both', which='major', labelsize=16)
-# --- Subplot 2: Purchased Electricity (Grid Import) ---
+
 if initial_p_grid_plan:
     ax_p2.step(time_hours, [initial_p_grid_plan[t] for t in range(T_TOTAL)], where='post', label='Initial Planned Grid Import', color='blue', linewidth=2)
 ax_p2.step(time_hours, [history['p_grid'][t] for t in range(T_TOTAL)], where='post', label='Updated Executed Grid Import', color='red', linestyle='--', linewidth=2)
 ax_p2.fill_between(time_hours, PmaxGrid[0], color='blue', alpha=0.05, label='Grid Limit')
 ax_p2.set_ylabel('Power (kW)', fontsize=16)
 ax_p2.set_xlabel('Time (Hours)', fontsize=16)
-#ax_p2.set_title('Purchased Electricity: Initial vs. Updated', fontsize=12, fontweight='bold')
 ax_p2.grid(True, alpha=0.3)
 ax_p2.legend(loc='upper left', fontsize=14)
 ax_p2.tick_params(axis='both', which='major', labelsize=16)
 
 plt.tight_layout()
-plt.savefig('Electricity.png',dpi = 300)
+plt.savefig('Electricity.png', dpi=300)
 
 
 # ==========================================
@@ -129,18 +165,15 @@ plt.savefig('Electricity.png',dpi = 300)
 # ==========================================
 fig2, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8))
 
-# --- Plot 1: Power (Top) ---
 ax1.step(time_hours, [history['p_grid'][t] for t in range(T_TOTAL)], where='post', label='Grid Import', color='blue', linewidth=2)
 ax1.step(time_hours, [history['chBESS'][t] for t in range(T_TOTAL)], where='post', label='BESS Charge', color='green', linestyle='--')
 ax1.step(time_hours, [-history['DchBESS'][t] for t in range(T_TOTAL)], where='post', label='BESS Discharge', color='red', linestyle='--')
 ax1.fill_between(time_hours, PmaxGrid[0], color='blue', alpha=0.05, label='Grid Limit')
 ax1.set_ylabel('Power (kW)', fontsize=16)
-#ax1.set_title('Grid & BESS Power', fontsize=12, fontweight='bold')
 ax1.grid(True, alpha=0.3)
 ax1.legend(loc='upper left', fontsize=14)
 ax1.tick_params(axis='both', which='major', labelsize=16)
 
-# --- Plot 2: BESS (Bottom) ---
 ax2.fill_between(time_hours, [history['SOCBess'][t] for t in range(T_TOTAL)], color='purple', alpha=0.2)
 ax2.step(time_hours, [history['SOCBess'][t] for t in range(T_TOTAL)], where='post', color='purple', linewidth=2, label='BESS SoE')
 ax2.axhline(y=MaxSoC, color='purple', linestyle=':', alpha=0.5, label='Max Capacity')
@@ -153,7 +186,7 @@ ax2.legend(loc='upper right', fontsize=14)
 ax2.tick_params(axis='both', which='major', labelsize=16)
 
 plt.tight_layout()
-plt.savefig('BESS.png',dpi = 300)
+plt.savefig('BESS.png', dpi=300)
 
 
 # ==========================================
@@ -161,14 +194,12 @@ plt.savefig('BESS.png',dpi = 300)
 # ==========================================
 fig3, (ax4, ax3) = plt.subplots(2, 1, figsize=(12, 8))
 
-# --- Plot 3: CHARGER ASSIGNMENT GANTT CHART (Top) ---
 for j in range(1, No_Charger + 1):
     current_truck = None
     start_time = None
     
     for t in range(T_TOTAL):
         truck_on_charger = None
-        
         for i in trucks_actual.keys():
             if history['y_assign'].get((i, j, t), 0) > 0.5:
                 truck_on_charger = i
@@ -205,7 +236,6 @@ ax4.grid(True, axis='x', alpha=0.3)
 legend_patches = [mpatches.Patch(color=truck_colors[i], label=f'T{i}') for i in trucks_actual.keys()]
 ax4.legend(handles=legend_patches, loc='upper center', bbox_to_anchor=(0.5, 1.15), ncol=12, fontsize=7)
 
-# --- Plot 4: Trucks (Bottom) ---
 max_truck_cap = max(t['cap'] for t in trucks_actual.values()) if trucks_actual else 600
 
 for idx, (tid, info) in enumerate(trucks_actual.items()):
@@ -222,7 +252,7 @@ ax3.grid(True, alpha=0.3)
 ax3.legend(loc='upper center', bbox_to_anchor=(0.5, 1.15), ncol=12, fontsize=7)
 
 plt.tight_layout(rect=[0, 0, 1, 0.93])
-plt.savefig('TruckScheduling.png',dpi = 300)
+plt.savefig('TruckScheduling.png', dpi=300)
 
 
 # ==========================================
@@ -234,14 +264,12 @@ for i in trucks_actual.keys():
     init_info = initial_trucks.get(i, {})
     upd_info = trucks_actual[i]
     
-    # Plot initial window (slightly offset below)
     init_arr = init_info.get('arr', 0)
     init_dep = init_info.get('dep', 0)
     ax_arr.hlines(y=i - 0.2, xmin=init_arr, xmax=init_dep, color='blue', linewidth=4, alpha=0.6, label='Initial' if i == 1 else "")
     ax_arr.plot(init_arr, i - 0.2, 'bo', markersize=6)
     ax_arr.plot(init_dep, i - 0.2, 'bo', markersize=6)
 
-    # Plot updated window (slightly offset above)
     upd_arr = upd_info['arr']
     upd_dep = upd_info['dep']
     ax_arr.hlines(y=i + 0.2, xmin=upd_arr, xmax=upd_dep, color='red', linewidth=4, linestyle='--', alpha=0.8, label='Updated' if i == 1 else "")
@@ -258,8 +286,7 @@ ax_arr.set_xlim(-1, T_TOTAL + 1)
 ax_arr.tick_params(axis='both', which='major', labelsize=16)
 
 plt.tight_layout()
-plt.savefig('TruckAT_DT.png',dpi = 300)
-
+plt.savefig('TruckAT_DT.png', dpi=300)
 
 
 # ==========================================
@@ -267,10 +294,7 @@ plt.savefig('TruckAT_DT.png',dpi = 300)
 # ==========================================
 fig5, ax_pv = plt.subplots(figsize=(10, 4))
 
-# Extract PV values in chronological order
 pv_values = [PVgen.get(t, 0) for t in range(T_TOTAL)]
-
-# Plot as a filled area and a step line
 ax_pv.fill_between(time_hours, pv_values, color='orange', alpha=0.3, step='post')
 ax_pv.step(time_hours, pv_values, where='post', color='orange', linewidth=2, label='PV Generation')
 
@@ -278,12 +302,53 @@ ax_pv.set_xlabel('Time (Hours)', fontsize=12)
 ax_pv.set_ylabel('Power (kW)', fontsize=12)
 ax_pv.set_title('PV Generation Profile (Typical June Day in Sweden)', fontsize=12, fontweight='bold')
 ax_pv.set_xlim(0, 24)
-# Dynamically set y-limit based on max PV, fallback to 350 if all zeros
 ax_pv.set_ylim(0, max(pv_values) * 1.15 if max(pv_values) > 0 else 350) 
 ax_pv.grid(True, alpha=0.3)
 ax_pv.legend(loc='upper right', fontsize=10)
 
 plt.tight_layout()
-plt.savefig('PVgen.png',dpi = 300)
+plt.savefig('PVgen.png', dpi=300)
 
+
+# ==========================================
+# FIGURE 6: FCR-N MARKET RESULTS
+# ==========================================
+fig_fcr, (ax_fcr1, ax_fcr2) = plt.subplots(2, 1, figsize=(12, 8))
+
+# --- Plot 1: FCR-N Capacity Bid vs Actual + Activated Power ---
+# Calculate Activated Power (kW) for plotting on the same axis
+P_up_vals = [history['P_N_act'][t] * gamma_up[t] * No_slot_fcr for t in range(T_TOTAL_fcr)]
+P_down_vals = [-history['P_N_act'][t] * gamma_down[t] * No_slot_fcr for t in range(T_TOTAL_fcr)]
+
+# Plot activated power as bars in the background
+ax_fcr1.bar(time_hours_fcr, P_up_vals, width=0.05, alpha=0.4, color='red', label='Upward Activated Power')
+ax_fcr1.bar(time_hours_fcr, P_down_vals, width=0.05, alpha=0.4, color='blue', label='Downward Activated Power')
+
+# Plot capacity lines on top
+ax_fcr1.step(time_hours_fcr, [P_N_bid[t] for t in range(T_TOTAL_fcr)], where='post', label='D-1 Bid Capacity', color='black', linewidth=2)
+ax_fcr1.step(time_hours_fcr, [history['P_N_act'][t] for t in range(T_TOTAL_fcr)], where='post', label='D Actual Capacity', color='green', linestyle='--', linewidth=2)
+
+ax_fcr1.axhline(0, color='grey', linewidth=0.8)
+ax_fcr1.set_ylabel('Power (kW)', fontsize=14)
+ax_fcr1.set_title('FCR-N Capacity & Real-Time Activation', fontweight='bold')
+ax_fcr1.grid(True, alpha=0.3)
+ax_fcr1.legend(loc='upper right', fontsize=12)
+
+# --- Plot 2: Frequency Deviation & Penalty ---
+f_dev_vals = [50 + (gamma_up[t] - gamma_down[t])*No_slot_fcr*0.1 for t in range(T_TOTAL_fcr)]
+ax_fcr2.plot(time_hours_fcr, f_dev_vals, label='Grid Frequency (Hz)', color='purple')
+ax_fcr2.axhline(50, color='black', linestyle='--', alpha=0.5)
+ax_fcr2.set_ylabel('Frequency (Hz)', fontsize=14)
+ax_fcr2.set_xlabel('Time (Hours)', fontsize=14)
+ax_fcr2.set_ylim(49.85, 50.15)
+
+# Plot penalty on secondary y-axis
+ax_pen = ax_fcr2.twinx()
+ax_pen.bar(time_hours_fcr, [history['P_penalty'][t] for t in range(T_TOTAL_fcr)], width=0.05, alpha=0.4, color='red', label='Penalty Incurred')
+ax_pen.set_ylabel('Penalty Power (kW)', fontsize=14, color='red')
+ax_pen.tick_params(axis='y', labelcolor='red')
+
+fig_fcr.tight_layout()
+plt.savefig('FCR_N_Market.png', dpi=300)
 plt.show()
+
